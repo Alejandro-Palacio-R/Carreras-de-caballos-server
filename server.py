@@ -81,6 +81,10 @@ class HorseRaceServer:
         self.running = True
         self._init_db()
 
+    def log(self, message):
+        timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        print(f"[{timestamp}] {message}", flush=True)
+
     def _connect_db(self):
         conn = sqlite3.connect(self.db_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
@@ -648,6 +652,7 @@ class HorseRaceServer:
         session = ClientSession(sock=sock, addr=addr, server=self)
         with self.state_lock:
             self.clients.add(session)
+        self.log(f"Conexion abierta desde {addr[0]}:{addr[1]}")
         session.send(
             {
                 "type": "hello",
@@ -661,18 +666,25 @@ class HorseRaceServer:
             while session.alive:
                 line = fileobj.readline()
                 if not line:
+                    self.log(f"Conexion cerrada por el cliente {addr[0]}:{addr[1]}")
                     break
                 try:
                     payload = decode_message(line)
                 except Exception:
+                    self.log(f"Mensaje invalido desde {addr[0]}:{addr[1]}: {line!r}")
                     self.send_error(session, "Mensaje invalido.")
                     continue
+                action = payload.get("action") or payload.get("type") or "unknown"
+                self.log(f"Mensaje recibido de {addr[0]}:{addr[1]}: {action}")
                 self.dispatch(session, payload)
+        except Exception as exc:
+            self.log(f"Error manejando cliente {addr[0]}:{addr[1]}: {exc!r}")
         finally:
             self.leave_room(session)
             with self.state_lock:
                 self.clients.discard(session)
             session.close()
+            self.log(f"Sesion finalizada para {addr[0]}:{addr[1]}")
 
     def dispatch(self, session, payload):
         action = payload.get("action")
@@ -718,7 +730,7 @@ class HorseRaceServer:
             server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             server_sock.bind((self.host, self.port))
             server_sock.listen()
-            print(f"Servidor escuchando en {self.host}:{self.port}")
+            self.log(f"Servidor escuchando en {self.host}:{self.port}")
             while self.running:
                 sock, addr = server_sock.accept()
                 threading.Thread(target=self.handle_client, args=(sock, addr), daemon=True).start()
